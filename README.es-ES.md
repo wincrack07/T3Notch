@@ -29,6 +29,7 @@ T3Notch se sitúa donde ya está el notch de tu Mac y responde a la pregunta que
 - **Un feed de actividad** de las últimas cosas que ha hecho el agente: los comandos que ha ejecutado y los archivos que ha modificado, todo lo que aún está en curso se muestra en color.
 - **Uso por proveedor**: los límites de sesión, semanales y otros de cada instancia, y cuándo se reinician, leídos de `server.getConfig` de T3 Code con el mismo token `orchestration:read`.
 - **La lista de tareas** del plan del agente, con una animación de marca de verificación cuando los pasos se completan.
+- **Mantener despierta, como Amphetamine**: mientras trabajan los agentes o durante una sesión iniciada desde la barra de menú, con la tapa cerrada si quieres, con la pantalla encendida y con un mínimo de batería.
 - **Aprobaciones y preguntas respondidas en su lugar**, una diapositiva a la vez.
 - **Una tarjeta por agente** cuando varios están funcionando, agrupados por máquina y proyecto.
 - **Máquinas locales y remotas juntas**, con emparejamiento directo LAN/Tailscale/HTTPS y una importación opcional de compatibilidad con T3 Connect.
@@ -155,6 +156,10 @@ Los perfiles remotos en `UserDefaults` contienen solo etiquetas, URLs de endpoin
 | Filas de actividad | `deriveRecentActivity(limit:)` |
 | Filas de tareas | el límite de filas de la lista de tareas y su "+N más" |
 | Pantalla | `NotchGeometry.preferredScreen(named:)` |
+| Mientras trabajan los agentes | `KeepAwakeController`, mediante `threadKeepsMacAwake` |
+| Con la tapa cerrada | `ClosedLidSleep`, que activa y desactiva `disablesleep` de pmset |
+| Mantener la pantalla encendida | una aserción `PreventUserIdleDisplaySleep` junto a la del sistema |
+| Detener con batería por debajo de | el mínimo de batería de `decideKeepAwake` |
 | Iniciar al login | `SMAppService.mainApp` |
 | Abrir en la app de T3 Code | `openInT3Code`, antes de su fallback al navegador |
 | Verificar automáticamente | el pollero de `Updater` |
@@ -208,6 +213,16 @@ Cada par `tool.started`/`tool.completed` se pliega en una sola fila. Los dos no 
 Un agente finalizado permanece fijado como una tarjeta Hecho hasta que es revisado, en lugar de pasar rápidamente. Su barra de revisión está al pie del panel, bajo lo que el agente realmente hizo. Dos cosas la limpian: presionar **Abrir en T3 Code** en el notch, o estabilizar el hilo en T3 Code (`settledAt`). El propio estado de lectura de T3 Code vive en el almacenamiento local del renderer (`threadLastVisitedAtById`) y no se expone vía HTTP, así que simplemente abrir el hilo en la ventana de T3 Code no puede limpiar el notch. Los hilos que ya habían finalizado cuando el notch arrancó se tratan como vistos, así la primera instantánea no fija todo el historial.
 
 **Abrir en T3 Code** abre el hilo en la app de escritorio mediante su deep link `t3code://threads/<entorno>/<hilo>`, que también lanza la app cuando no está corriendo. La build de desarrollo responde a `t3code-dev://`. Los dos ids van con percent-encoding igual que lo hace T3 Code. Cuando el enlace no se puede abrir, o el id del entorno es desconocido, la app en ejecución solo se trae al frente a través de LaunchServices (`NSWorkspace.openApplication`), porque `NSRunningApplication.activate()` es ignorada para un llamador que no es él mismo activo, lo cual el panel de notch no-activador nunca es. Los hilos remotos y de T3 Connect, y un Mac sin la app de escritorio, abren la misma ruta en el navegador. Desactiva **Abrir en la app de T3 Code** para siempre usar el navegador.
+
+### Mantener la Mac despierta
+
+**Keep Awake** en el ítem de la barra de menú funciona como Amphetamine. Una sesión dura indefinidamente o de 30 minutos a 8 horas. **While Agents Work** la mantiene despierta mientras algún agente de esta Mac tenga una ejecución preparándose, iniciando o en curso, y un minuto más, la misma regla que usa el keep-awake de T3 Code. Los agentes de máquinas remotas no cuentan. El ícono de la barra de menú muestra un ojo abierto mientras la Mac se mantiene despierta.
+
+El reposo por inactividad se evita con aserciones de energía de IOKit (`PreventUserIdleSystemSleep`, y `PreventUserIdleDisplaySleep` para **Keep Display On**), que macOS libera solo si la app muere. T3 Code ya evita el reposo por inactividad mientras trabajan los agentes, pero cerrar la tapa igual pone la Mac en reposo.
+
+**With Lid Closed** cubre eso con `pmset -a disablesleep 1`, que es lo que hace Amphetamine en Apple silicon. Solo root puede ejecutarlo, así que activar la opción pide una vez la contraseña de administrador e instala `/private/etc/sudoers.d/t3notch`, una regla verificada con `visudo` que permite exactamente `pmset -a disablesleep 1` y `pmset -a disablesleep 0` sin contraseña. Si sudo ya permite ambos comandos, no hay aviso. `disablesleep` sobrevive a la app, así que mientras está activo, un pequeño shell vigilante espera a que T3Notch termine y reactiva el reposo, incluso tras un cierre inesperado. Salir lo desactiva directamente, y abrir la app después de un cierre inesperado limpia cualquier valor que haya quedado. Mientras está activo, el valor real se vuelve a leer cada minuto, y si otra cosa reactiva el reposo, T3Notch lo vuelve a desactivar. Si `disablesleep` ya estaba activo antes de que T3Notch lo necesitara, T3Notch lo deja como lo encontró.
+
+Con batería, mantenerla despierta se detiene en el mínimo de **Detener con batería por debajo de** (20% por defecto), para que una Mac guardada en una mochila no se descargue. Para quitar la regla: `sudo rm /private/etc/sudoers.d/t3notch`.
 
 ### Detectar merges
 

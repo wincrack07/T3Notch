@@ -8,6 +8,7 @@ struct SettingsView: View {
     let store: AgentStore
     @Bindable var settings: SettingsStore
     let updater: Updater
+    let keepAwake: KeepAwakeController
     /// Reopens the first-launch quick start.
     var onShowQuickStart: () -> Void = {}
 
@@ -124,6 +125,39 @@ struct SettingsView: View {
                         }
                         .labelsHidden()
                         .frame(maxWidth: 190)
+                    }
+                }
+
+                SettingsCard("Keep awake") {
+                    SettingsToggle(
+                        "While agents work",
+                        isOn: settings.binding(\.keepAwakeWhileAgentsWork)
+                    )
+                    SettingsDivider()
+                    SettingsToggle(
+                        "With lid closed",
+                        detail: keepAwake.lidProblem,
+                        isOn: Binding(
+                            get: { settings.values.keepAwakeLidClosed },
+                            set: { keepAwake.setLidClosed($0) }
+                        ),
+                        detailIsProblem: true
+                    )
+                    .disabled(keepAwake.isAuthorizingLid)
+                    SettingsDivider()
+                    SettingsToggle(
+                        "Keep display on",
+                        isOn: settings.binding(\.keepAwakeDisplayOn)
+                    )
+                    SettingsDivider()
+                    SettingsRow("Stop on battery below") {
+                        Picker("", selection: settings.binding(\.keepAwakeBatteryFloor)) {
+                            ForEach(SettingsStore.batteryFloors, id: \.self) { floor in
+                                Text(floor == 0 ? "Never" : "\(floor)%").tag(floor)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 110)
                     }
                 }
 

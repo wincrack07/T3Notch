@@ -8,12 +8,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: AgentStore!
     private var settings: SettingsStore!
     private var updater: Updater!
+    private var keepAwake: KeepAwakeController!
     private var panelController: NotchPanelController?
     private var settingsWindow: SettingsWindowController?
     private var statusItem: NSStatusItem?
     /// Hidden until an update is worth mentioning.
     private var updateItem: NSMenuItem?
+    private var keepAwakeItem: NSMenuItem?
     private var statusItemBadged = false
+    private var statusItemAwake = false
     private let networkMonitor = NWPathMonitor()
     private let networkMonitorQueue = DispatchQueue(
         label: "gg.t3tools.t3notch.network-monitor"
@@ -27,12 +30,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings = SettingsStore()
         store = AgentStore(settings: settings)
         updater = Updater(settings: settings)
+        keepAwake = KeepAwakeController(settings: settings) { [weak store] in
+            store?.localAgentsWorking ?? false
+        }
         let controller = NotchPanelController(store: store)
         panelController = controller
         settingsWindow = SettingsWindowController(
             store: store,
             settings: settings,
-            updater: updater
+            updater: updater,
+            keepAwake: keepAwake
         )
 
         // Applied immediately rather than on the next poll, so a flipped switch
@@ -41,12 +48,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.store.applySettings()
             self?.updater.applySettings()
             self?.panelController?.refresh()
+            self?.keepAwake.evaluate()
         }
 
         controller.start()
         installStatusItem()
         installMainMenu()
         store.bootstrap()
+        keepAwake.start()
         startConnectivityObservers()
         if settings.values.automaticUpdates {
             updater.start()
@@ -72,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        keepAwake.shutdown()
         networkMonitor.cancel()
         remoteRefreshTimer?.invalidate()
         remoteRefreshTimer = nil
@@ -127,6 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateItem?.isHidden = true
         menu.addItem(updateItem!)
         menu.addItem(NSMenuItem(title: "Expand Notch", action: #selector(expand), keyEquivalent: "e"))
+        let keepAwakeItem = NSMenuItem(title: "Keep Awake", action: nil, keyEquivalent: "")
+        keepAwakeItem.submenu = NSMenu(title: "Keep Awake")
+        menu.addItem(keepAwakeItem)
+        self.keepAwakeItem = keepAwakeItem
         menu.addItem(
             NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         )
@@ -228,7 +242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A waiting update adds a dot beside it. The image is a template, so the dot
     /// cannot be blue — being detached from the silhouette is what makes it read
     /// as a badge rather than part of the shape.
-    private static func statusItemImage(badged: Bool = false) -> NSImage {
+    ///
+    /// While the Mac is being kept awake, an open eye is punched through the silhouette.
+    private static func statusItemImage(badged: Bool = false, awake: Bool = false) -> NSImage {
         let notch = NSSize(width: 20, height: 11)
         let dot: CGFloat = 4
         let gap: CGFloat = 3
@@ -244,6 +260,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .path(in: CGRect(origin: .zero, size: notch))
             context.addPath(path.cgPath)
             context.fillPath()
+            if awake {
+                let eye: CGFloat = 3.6
+                context.setBlendMode(.clear)
+                context.fillEllipse(
+                    in: CGRect(
+                        x: (notch.width - eye) / 2,
+                        y: (notch.height - eye) / 2 - 0.5,
+                        width: eye,
+                        height: eye
+                    )
+                )
+                context.setBlendMode(.normal)
+            }
             if badged {
                 context.fillEllipse(
                     in: CGRect(
@@ -257,15 +286,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = badged ? "T3Notch, update available" : "T3Notch"
+        image.accessibilityDescription = ["T3Notch", awake ? "keeping awake" : nil, badged ? "update available" : nil]
+            .compactMap { $0 }
+            .joined(separator: ", ")
         return image
     }
 
     /// Cheap enough to run on the panel's own tick, and only redraws on a change.
     private func syncStatusItemBadge() {
-        guard updater.hasOffer != statusItemBadged else { return }
+        let awake = keepAwake.decision.isActive
+        guard updater.hasOffer != statusItemBadged || awake != statusItemAwake else { return }
         statusItemBadged = updater.hasOffer
-        statusItem?.button?.image = Self.statusItemImage(badged: statusItemBadged)
+        statusItemAwake = awake
+        statusItem?.button?.image = Self.statusItemImage(badged: statusItemBadged, awake: awake)
     }
 
     @objc private func expand() {
@@ -299,6 +332,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func toggleKeepAwakeWhileAgentsWork() {
+        keepAwake.setWhileAgentsWork(!settings.values.keepAwakeWhileAgentsWork)
+    }
+
+    /// The item's tag is the duration in seconds; 0 is indefinitely.
+    @objc private func startKeepAwakeSession(_ sender: NSMenuItem) {
+        keepAwake.startSession(for: sender.tag > 0 ? TimeInterval(sender.tag) : nil)
+    }
+
+    @objc private func endKeepAwakeSession() {
+        keepAwake.endSession()
+    }
+
+    @objc private func toggleKeepAwakeLidClosed() {
+        keepAwake.setLidClosed(!settings.values.keepAwakeLidClosed)
+    }
+
+    @objc private func toggleKeepAwakeDisplayOn() {
+        keepAwake.setKeepDisplayOn(!settings.values.keepAwakeDisplayOn)
+    }
+
+    /// Rebuilt each time the menu opens, so checkmarks and the end time are current.
+    private func rebuildKeepAwakeMenu() {
+        guard let keepAwakeItem, let menu = keepAwakeItem.submenu else { return }
+        menu.removeAllItems()
+
+        func item(_ title: String, _ action: Selector, on: Bool, tag: Int = 0) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.state = on ? .on : .off
+            item.tag = tag
+            return item
+        }
+
+        let values = settings.values
+        menu.addItem(item(
+            "While Agents Work",
+            #selector(toggleKeepAwakeWhileAgentsWork),
+            on: values.keepAwakeWhileAgentsWork
+        ))
+        menu.addItem(.separator())
+        menu.addItem(item(
+            "Indefinitely",
+            #selector(startKeepAwakeSession(_:)),
+            on: keepAwake.session == .indefinitely
+        ))
+        for duration in KeepAwakeController.durations {
+            menu.addItem(item(
+                duration.title,
+                #selector(startKeepAwakeSession(_:)),
+                on: keepAwake.session != nil && keepAwake.sessionDuration == duration.seconds,
+                tag: Int(duration.seconds)
+            ))
+        }
+        if keepAwake.session != nil {
+            menu.addItem(item("End Session", #selector(endKeepAwakeSession), on: false))
+        }
+        menu.addItem(.separator())
+        let lid = item(
+            "With Lid Closed",
+            #selector(toggleKeepAwakeLidClosed),
+            on: values.keepAwakeLidClosed
+        )
+        lid.isEnabled = !keepAwake.isAuthorizingLid
+        menu.addItem(lid)
+        menu.addItem(item(
+            "Keep Display On",
+            #selector(toggleKeepAwakeDisplayOn),
+            on: values.keepAwakeDisplayOn
+        ))
+
+        keepAwakeItem.state = keepAwake.decision.isActive ? .on : .off
+        if case let .until(end) = keepAwake.session {
+            keepAwakeItem.title = "Keep Awake Until \(end.formatted(date: .omitted, time: .shortened))"
+        } else {
+            keepAwakeItem.title = "Keep Awake"
+        }
+    }
+
     @objc private func reconnect() {
         store.handleConnectivityAvailable()
     }
@@ -312,6 +424,7 @@ extension AppDelegate: NSMenuDelegate {
     /// The update entry is written the moment the menu opens, so it never shows a
     /// version that has since been installed or withdrawn.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        rebuildKeepAwakeMenu()
         guard let updateItem else { return }
         switch updater.status {
         case let .readyToInstall(release, _):

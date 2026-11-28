@@ -40,6 +40,16 @@ final class SettingsStore {
         /// `nil` prefers the built-in notched display.
         var displayName: String?
 
+        /// Keep the Mac awake while an agent on it has a run in progress.
+        var keepAwakeWhileAgentsWork = true
+        /// Keep it awake with the lid closed too. Only on once sudo allows the pmset
+        /// commands it needs.
+        var keepAwakeLidClosed = false
+        /// Keep the display on as well while keeping awake.
+        var keepAwakeDisplayOn = false
+        /// On battery, stop keeping awake at or below this percentage. 0 never stops.
+        var keepAwakeBatteryFloor = 20
+
         /// Bring the T3 Code desktop app forward instead of opening the web UI,
         /// when it is running.
         var openInDesktopApp = true
@@ -129,6 +139,10 @@ final class SettingsStore {
         values.taskRows = int("taskRows", values.taskRows, in: Self.rowRange)
         values.displayName = defaults.string(forKey: prefix + "displayName")?.nilIfBlank
         values.openInDesktopApp = bool("openInDesktopApp", values.openInDesktopApp)
+        values.keepAwakeWhileAgentsWork = bool("keepAwakeWhileAgentsWork", values.keepAwakeWhileAgentsWork)
+        values.keepAwakeLidClosed = bool("keepAwakeLidClosed", values.keepAwakeLidClosed)
+        values.keepAwakeDisplayOn = bool("keepAwakeDisplayOn", values.keepAwakeDisplayOn)
+        values.keepAwakeBatteryFloor = int("keepAwakeBatteryFloor", values.keepAwakeBatteryFloor, in: 0...90)
         values.needsQuickStart = bool("needsQuickStart", values.needsQuickStart)
         values.automaticUpdates = bool("automaticUpdates", values.automaticUpdates)
         values.automaticDownload = bool("automaticDownload", values.automaticDownload)
@@ -155,6 +169,10 @@ final class SettingsStore {
         defaults.set(values.activityRows, forKey: Self.prefix + "activityRows")
         defaults.set(values.taskRows, forKey: Self.prefix + "taskRows")
         defaults.set(values.openInDesktopApp, forKey: Self.prefix + "openInDesktopApp")
+        defaults.set(values.keepAwakeWhileAgentsWork, forKey: Self.prefix + "keepAwakeWhileAgentsWork")
+        defaults.set(values.keepAwakeLidClosed, forKey: Self.prefix + "keepAwakeLidClosed")
+        defaults.set(values.keepAwakeDisplayOn, forKey: Self.prefix + "keepAwakeDisplayOn")
+        defaults.set(values.keepAwakeBatteryFloor, forKey: Self.prefix + "keepAwakeBatteryFloor")
         defaults.set(values.needsQuickStart, forKey: Self.prefix + "needsQuickStart")
         defaults.set(values.automaticUpdates, forKey: Self.prefix + "automaticUpdates")
         defaults.set(values.automaticDownload, forKey: Self.prefix + "automaticDownload")
@@ -167,4 +185,6 @@ final class SettingsStore {
     }
 
     static let rowRange = 3...8
+    /// Battery floors offered in the control panel; 0 is never.
+    static let batteryFloors = [0, 10, 20, 30, 50]
 }

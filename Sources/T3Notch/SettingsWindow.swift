@@ -10,6 +10,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let store: AgentStore
     private let settings: SettingsStore
     private let updater: Updater
+    private let keepAwake: KeepAwakeController
     /// The welcome's pretend agent. Owned here rather than by the view, so a
     /// window closed mid-tour still hands the notch back.
     private lazy var demo = DemoAgent(store: store)
@@ -17,10 +18,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Quick start replaces the settings list until it is dismissed.
     private var showingQuickStart = false
 
-    init(store: AgentStore, settings: SettingsStore, updater: Updater) {
+    init(store: AgentStore, settings: SettingsStore, updater: Updater, keepAwake: KeepAwakeController) {
         self.store = store
         self.settings = settings
         self.updater = updater
+        self.keepAwake = keepAwake
         super.init()
     }
 
@@ -97,7 +99,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 self?.finishQuickStart()
             }
         } else {
-            SettingsView(store: store, settings: settings, updater: updater) { [weak self] in
+            SettingsView(
+                store: store,
+                settings: settings,
+                updater: updater,
+                keepAwake: keepAwake
+            ) { [weak self] in
                 self?.show(quickStart: true)
             }
         }

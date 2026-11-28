@@ -38,6 +38,8 @@ needs an answer.
 - **Usage per provider**: each instance's session, weekly and other limits and when
   they reset, read from T3 Code's `server.getConfig` with the same
   `orchestration:read` token.
+- **Keep awake, as in Amphetamine**: while agents work or for a session from the
+  menu bar, with the lid closed if you want, the display on, and a battery floor.
 - **Approvals and questions answered in place**, one slide at a time.
 - **One card per agent** when several are running, grouped by machine and project.
 - **Local and remote machines together**, with direct LAN/Tailscale/HTTPS pairing
@@ -241,6 +243,10 @@ there are no decorative preferences.
 | Activity rows | `deriveRecentActivity(limit:)` |
 | Task rows | the task list's row cap and its "+N more" |
 | Display | `NotchGeometry.preferredScreen(named:)` |
+| While agents work | `KeepAwakeController`, through `threadKeepsMacAwake` |
+| With lid closed | `ClosedLidSleep`, which turns pmset's `disablesleep` on and off |
+| Keep display on | a `PreventUserIdleDisplaySleep` assertion beside the system one |
+| Stop on battery below | `decideKeepAwake`'s battery floor |
 | Launch at login | `SMAppService.mainApp` |
 | Open in the T3 Code app | `openInT3Code`, before its browser fallback |
 | Check automatically | the `Updater` poller |
@@ -344,6 +350,35 @@ is ignored for a caller that is not itself active, which the non-activating notc
 panel never is. Remote and T3 Connect threads, and a Mac without the desktop app,
 open the same route in the browser. Turn **Open in the T3 Code app** off to always
 use the browser.
+
+### Keeping the Mac awake
+
+**Keep Awake** in the menu bar item works like Amphetamine. A session runs
+indefinitely or for 30 minutes to 8 hours. **While Agents Work** holds while any
+agent on this Mac has a run that is preparing, starting or running, and for a
+minute after, the same rule T3 Code's own keep-awake uses. Agents on remote machines
+do not count. The menu bar glyph shows an open eye while the Mac is kept awake.
+
+Idle sleep is held off with IOKit power assertions (`PreventUserIdleSystemSleep`,
+plus `PreventUserIdleDisplaySleep` for **Keep Display On**), which macOS releases
+by itself if the app dies. T3 Code already prevents idle sleep while agents work, but
+closing the lid still puts the Mac to sleep.
+
+**With Lid Closed** covers that with `pmset -a disablesleep 1`, which is what
+Amphetamine does on Apple silicon. Only root may run it, so turning the option on
+asks for an admin password once and installs `/private/etc/sudoers.d/t3notch`, a
+rule checked with `visudo` that allows exactly `pmset -a disablesleep 1` and
+`pmset -a disablesleep 0` without a password. If sudo already allows both commands,
+there is no prompt. `disablesleep` outlives the app, so while it is on, a small
+watchdog shell waits for T3Notch to exit and turns sleep back on, even after a
+crash. Quitting turns it off directly, and a launch after a crash clears any value
+left behind. While on, the live value is re-read every minute, and if something
+else turns sleep back on, T3Notch turns it off again. If `disablesleep` was already
+on before T3Notch needed it, T3Notch leaves it as it found it.
+
+On battery, keeping awake stops at the **Stop on battery below** floor (20% by
+default), so a Mac shut in a bag does not run itself flat. Remove the rule with
+`sudo rm /private/etc/sudoers.d/t3notch`.
 
 ### Detecting merges
 

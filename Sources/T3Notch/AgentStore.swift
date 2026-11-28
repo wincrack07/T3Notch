@@ -913,6 +913,15 @@ final class AgentStore {
         }
     }
 
+    /// Whether an agent on this Mac has a run in progress. Remote machines' agents do
+    /// not need this Mac awake. A disconnected server contributes no threads.
+    var localAgentsWorking: Bool {
+        guard !isDemoRunning, let localEnvironmentID else { return false }
+        return threads.contains {
+            scopedThreads[$0.id]?.environmentID == localEnvironmentID && threadKeepsMacAwake($0)
+        }
+    }
+
     /// Providers with limits to show, in T3 Code's order.
     var visibleUsage: [ProviderUsage] {
         visibleProviderUsage(providerUsage)
