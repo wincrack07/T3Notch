@@ -113,6 +113,30 @@ public struct LatestTurn: Codable, Sendable, Equatable {
     }
 }
 
+/// Where a thread sits in T3 Code's thread tree. Absent from legacy servers.
+public struct ThreadLineage: Codable, Sendable, Equatable {
+    public var parentThreadId: String?
+    public var rootThreadId: String?
+    /// `"subagent"` for a thread a parent agent delegated to, `"fork"` for a fork.
+    public var relationshipToParent: String?
+    public var sideChat: Bool?
+    public var workflowStep: Bool?
+
+    public init(
+        parentThreadId: String? = nil,
+        rootThreadId: String? = nil,
+        relationshipToParent: String? = nil,
+        sideChat: Bool? = nil,
+        workflowStep: Bool? = nil
+    ) {
+        self.parentThreadId = parentThreadId
+        self.rootThreadId = rootThreadId
+        self.relationshipToParent = relationshipToParent
+        self.sideChat = sideChat
+        self.workflowStep = workflowStep
+    }
+}
+
 public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var projectId: String
@@ -133,6 +157,11 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
     public var hasPendingUserInput: Bool
     public var hasActionableProposedPlan: Bool?
     public var lastError: String?
+    public var lineage: ThreadLineage?
+    /// Who started the thread, such as `"web"`, `"mcp"` or `"provider"`.
+    public var creationSource: String?
+    /// Kind of the open runtime request, such as `"command"` or `"user_input"`.
+    public var pendingRequestKind: String?
 
     public init(
         id: String,
@@ -153,7 +182,10 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
         hasPendingApprovals: Bool = false,
         hasPendingUserInput: Bool = false,
         hasActionableProposedPlan: Bool? = nil,
-        lastError: String? = nil
+        lastError: String? = nil,
+        lineage: ThreadLineage? = nil,
+        creationSource: String? = nil,
+        pendingRequestKind: String? = nil
     ) {
         self.id = id
         self.projectId = projectId
@@ -174,6 +206,9 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
         self.hasPendingUserInput = hasPendingUserInput
         self.hasActionableProposedPlan = hasActionableProposedPlan
         self.lastError = lastError
+        self.lineage = lineage
+        self.creationSource = creationSource
+        self.pendingRequestKind = pendingRequestKind
     }
 }
 
