@@ -115,7 +115,8 @@ If that fails, it tries `t3` from PATH and then `npx -y t3@latest`. It requests 
 bearer token into the panel. Tokens live in the Keychain under
 `gg.t3tools.t3notch`, and a saved one is dropped unread when the build that wrote it
 is not the build reading it — otherwise every update would open the Keychain's
-password prompt, which costs more than minting a fresh token does.
+password prompt, which costs more than minting a fresh token does. When T3Notch
+mints a replacement token, it also revokes the session the old token belonged to.
 
 That signature-change behavior applies only to the auto-remintable local token.
 Remote credentials use a separate, versioned Keychain vault and survive app

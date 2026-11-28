@@ -27,22 +27,66 @@ public enum TokenMinting {
     ) async throws -> (token: String, shell: ShellSnapshot, reused: Bool) {
         if let saved = KeychainStore.loadToken() {
             do {
-                return (saved, try await verifyToken(token: saved, endpoint: endpoint), true)
+                let shell = try await verifyToken(token: saved, endpoint: endpoint)
+                await adoptSession(of: saved, endpoint: endpoint)
+                return (saved, shell, true)
             } catch T3HTTPError.unauthorized {
                 // The stored token may belong to another installation of T3 Code.
             }
         }
 
         let environment = commandEnvironment()
-        let bundled = environment["HOME"].map { [["\($0)/.t3/bin/t3"]] } ?? []
-        let candidates = bundled + [["t3"], ["npx", "-y", "t3@latest"]]
+        let candidates = cliCandidates(environment: environment)
         let verified = try await firstVerifiedToken(
             from: candidates,
             mint: { try await runTokenCommand($0 + issueArguments, environment: environment) },
             verify: { try await verifyToken(token: $0, endpoint: endpoint) }
         )
         try KeychainStore.saveToken(verified.token)
+        await adoptSession(of: verified.token, endpoint: endpoint)
         return (verified.token, verified.shell, false)
+    }
+
+    /// Records the session behind the token now in use, and revokes the session of the
+    /// token it replaced. Never throws: a session that cannot be read or revoked must not
+    /// stop the app from connecting.
+    static func adoptSession(of token: String, endpoint: ServerEndpoint) async {
+        let recorded = await TokenSessionLedger.adopt(
+            previous: TokenSessionLedger.recordedSessionId,
+            currentSessionId: { try await fetchSessionId(token: token, endpoint: endpoint) },
+            revoke: { sessionId in
+                // Revoking is rare, so the login-shell PATH is only computed when needed.
+                let environment = commandEnvironment()
+                _ = try await firstSucceeding(
+                    from: cliCandidates(environment: environment),
+                    arguments: ["auth", "session", "revoke", sessionId],
+                    environment: environment
+                )
+            }
+        )
+        if let recorded {
+            TokenSessionLedger.recordedSessionId = recorded
+        }
+    }
+
+    /// The id of the session that `token` authenticates as, or nil when the server does
+    /// not report one.
+    static func fetchSessionId(
+        token: String,
+        endpoint: ServerEndpoint,
+        session: URLSession = .shared
+    ) async throws -> String? {
+        struct SessionIdentity: Decodable {
+            let sessionId: String?
+        }
+        let client = T3HTTPClient(endpoint: endpoint, token: token, session: session)
+        let identity: SessionIdentity = try await client.get(path: "/api/auth/session")
+        return identity.sessionId?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func cliCandidates(environment: [String: String]) -> [[String]] {
+        let bundled = environment["HOME"].map { [["\($0)/.t3/bin/t3"]] } ?? []
+        return bundled + [["t3"], ["npx", "-y", "t3@latest"]]
     }
 
     static func firstVerifiedToken(
@@ -91,7 +135,42 @@ public enum TokenMinting {
         return shell
     }
 
+    /// Runs `arguments` with each candidate CLI in turn, returning the first success.
+    static func firstSucceeding(
+        from candidates: [[String]],
+        arguments: [String],
+        environment: [String: String]
+    ) async throws -> String {
+        var lastError: Swift.Error = Error.emptyToken
+        for candidate in candidates {
+            try Task.checkCancellation()
+            do {
+                return try await runCommand(candidate + arguments, environment: environment)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
     private static func runTokenCommand(
+        _ arguments: [String],
+        environment: [String: String]
+    ) async throws -> String {
+        let out = try await runCommand(arguments, environment: environment)
+        // Token-only output should be a single line.
+        let token = out.split(whereSeparator: \.isNewline)
+            .map(String.init)
+            .first(where: { !$0.isEmpty && !$0.hasPrefix("[") })
+            ?? out
+        guard !token.isEmpty else {
+            throw Error.emptyToken
+        }
+        return token
+    }
+
+    /// Returns trimmed stdout, or throws `commandFailed` with stderr when the exit status is non-zero.
+    private static func runCommand(
         _ arguments: [String],
         environment: [String: String]
     ) async throws -> String {
@@ -120,16 +199,7 @@ public enum TokenMinting {
                         )
                         return
                     }
-                    // Token-only output should be a single line.
-                    let token = out.split(whereSeparator: \.isNewline)
-                        .map(String.init)
-                        .first(where: { !$0.isEmpty && !$0.hasPrefix("[") })
-                        ?? out
-                    guard !token.isEmpty else {
-                        continuation.resume(throwing: Error.emptyToken)
-                        return
-                    }
-                    continuation.resume(returning: token)
+                    continuation.resume(returning: out)
                 } catch {
                     continuation.resume(throwing: error)
                 }
