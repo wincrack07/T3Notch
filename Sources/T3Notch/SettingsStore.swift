@@ -31,6 +31,8 @@ final class SettingsStore {
 
         /// Show the Activity feed's rows. Off keeps it to its header until clicked.
         var expandActivity = false
+        /// Show each provider's usage limits. Off keeps the section to its header until clicked.
+        var expandUsage = false
         /// Rows in the Activity feed.
         var activityRows = 5
         /// Rows in the task list before "+N more".
@@ -122,6 +124,7 @@ final class SettingsStore {
         values.watchMerges = bool("watchMerges", values.watchMerges)
         values.askForgeForMerges = bool("askForgeForMerges", values.askForgeForMerges)
         values.expandActivity = bool("expandActivity", values.expandActivity)
+        values.expandUsage = bool("expandUsage", values.expandUsage)
         values.activityRows = int("activityRows", values.activityRows, in: Self.rowRange)
         values.taskRows = int("taskRows", values.taskRows, in: Self.rowRange)
         values.displayName = defaults.string(forKey: prefix + "displayName")?.nilIfBlank
@@ -148,6 +151,7 @@ final class SettingsStore {
         defaults.set(values.watchMerges, forKey: Self.prefix + "watchMerges")
         defaults.set(values.askForgeForMerges, forKey: Self.prefix + "askForgeForMerges")
         defaults.set(values.expandActivity, forKey: Self.prefix + "expandActivity")
+        defaults.set(values.expandUsage, forKey: Self.prefix + "expandUsage")
         defaults.set(values.activityRows, forKey: Self.prefix + "activityRows")
         defaults.set(values.taskRows, forKey: Self.prefix + "taskRows")
         defaults.set(values.openInDesktopApp, forKey: Self.prefix + "openInDesktopApp")

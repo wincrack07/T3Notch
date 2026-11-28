@@ -250,6 +250,15 @@ struct OrchestrationV2Detail: Decodable {
     }
 }
 
+/// A plain RPC request over `/ws`, such as `server.getConfig`.
+struct OrchestrationV2RPCFrame: Encodable {
+    let _tag = "Request"
+    let id = 1
+    let tag: String
+    let headers: [[String]] = []
+    let payload: [String: JSONValue]
+}
+
 struct OrchestrationV2CommandFrame: Encodable {
     let _tag = "Request"
     let id = 1

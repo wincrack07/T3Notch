@@ -196,6 +196,17 @@ private struct ExpandedBody: View {
                     }
                 }
 
+                if !store.visibleUsage.isEmpty {
+                    UsageSection(
+                        providers: store.visibleUsage,
+                        isExpanded: store.settingsValues.expandUsage
+                    ) { expanded in
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                            store.setUsageExpanded(expanded)
+                        }
+                    }
+                }
+
                 if let plan = store.plan, !plan.steps.isEmpty {
                     TaskListView(
                         plan: plan,
@@ -552,7 +563,7 @@ private struct UsageLimitNoticeCard: View {
         guard let resetDate = notice.resetDate, resetDate > .now else {
             return "\(provider) is out of usage"
         }
-        return "\(provider) is out of usage · resets \(Self.resetLabel(resetDate))"
+        return "\(provider) is out of usage · resets \(resetTimeLabel(resetDate))"
     }
 
     private var failed: Bool {
@@ -628,13 +639,6 @@ private struct UsageLimitNoticeCard: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.orange.opacity(0.25), lineWidth: 1)
         )
-    }
-
-    private static func resetLabel(_ date: Date) -> String {
-        let style: Date.FormatStyle = Calendar.current.isDateInToday(date)
-            ? .dateTime.hour().minute()
-            : .dateTime.weekday(.abbreviated).hour().minute()
-        return date.formatted(style)
     }
 
     private func choiceLabel(_ choice: ProviderSwitchChoice) -> String {
@@ -779,23 +783,13 @@ private struct ActivityFeed: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button {
+            SectionDisclosure("Activity", isExpanded: isExpanded) {
                 setExpanded(!isExpanded)
-            } label: {
-                HStack(spacing: 5) {
-                    SectionLabel("Activity")
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.4))
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    if events.contains(where: \.isRunning) {
-                        StreamingCaret()
-                    }
-                    Spacer(minLength: 0)
+            } accessory: {
+                if events.contains(where: \.isRunning) {
+                    StreamingCaret()
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
 
             if isExpanded {
                 ForEach(events) { event in
@@ -804,6 +798,138 @@ private struct ActivityFeed: View {
             }
         }
     }
+}
+
+/// A section label that opens and closes the rows under it.
+private struct SectionDisclosure<Accessory: View>: View {
+    let title: String
+    let isExpanded: Bool
+    let toggle: () -> Void
+    let accessory: Accessory
+
+    init(
+        _ title: String,
+        isExpanded: Bool,
+        toggle: @escaping () -> Void,
+        @ViewBuilder accessory: () -> Accessory = { EmptyView() }
+    ) {
+        self.title = title
+        self.isExpanded = isExpanded
+        self.toggle = toggle
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 5) {
+                SectionLabel(title)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                accessory
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Each provider's session, weekly and other limits, as T3 Code reports them.
+private struct UsageSection: View {
+    let providers: [ProviderUsage]
+    let isExpanded: Bool
+    let setExpanded: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SectionDisclosure("Usage", isExpanded: isExpanded) {
+                setExpanded(!isExpanded)
+            }
+
+            if isExpanded {
+                ForEach(providers) { provider in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            ProviderLogo(
+                                brand: ProviderBrand.resolve(
+                                    instanceId: provider.instanceId,
+                                    providerName: provider.driver
+                                ),
+                                size: 10
+                            )
+                            .frame(width: 13)
+                            Text(provider.displayName ?? provider.instanceId)
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.8))
+                                .lineLimit(1)
+                        }
+                        ForEach(provider.windows) { window in
+                            UsageWindowRow(window: window)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+    }
+}
+
+private struct UsageWindowRow: View {
+    let window: UsageWindow
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(window.label)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.55))
+                .lineLimit(1)
+                .frame(width: 88, alignment: .leading)
+
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.1))
+                    Capsule()
+                        .fill(tint)
+                        .frame(width: geometry.size.width * min(max(window.usedPercent, 0), 100) / 100)
+                }
+            }
+            .frame(width: 64, height: 4)
+
+            Text("\(Int(window.usedPercent.rounded()))%")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(tint)
+                .frame(width: 34, alignment: .trailing)
+
+            Spacer(minLength: 0)
+
+            if let reset = window.resetDate, reset > .now {
+                Text(resetTimeLabel(reset))
+                    .font(.system(size: 10, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.leading, 18)
+    }
+
+    private var tint: Color {
+        if window.usedPercent >= 100 { return .red }
+        if window.usedPercent >= 80 { return .orange }
+        return .white.opacity(0.7)
+    }
+}
+
+/// When a limit resets: the time today, the weekday within a week, else the date.
+private func resetTimeLabel(_ date: Date) -> String {
+    if Calendar.current.isDateInToday(date) {
+        return date.formatted(.dateTime.hour().minute())
+    }
+    if date.timeIntervalSinceNow < 6 * 24 * 3600 {
+        return date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+    }
+    return date.formatted(.dateTime.month(.abbreviated).day())
 }
 
 private struct ActivityRow: View {

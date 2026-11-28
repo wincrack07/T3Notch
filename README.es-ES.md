@@ -27,6 +27,7 @@ T3Notch se sitúa donde ya está el notch de tu Mac y responde a la pregunta que
 
 - **El logotipo y modelo del propio proveedor**, la máquina en la que se ejecuta el trabajo, la rama y cuánto tiempo lleva la ejecución actual en curso.
 - **Un feed de actividad** de las últimas cosas que ha hecho el agente: los comandos que ha ejecutado y los archivos que ha modificado, todo lo que aún está en curso se muestra en color.
+- **Uso por proveedor**: los límites de sesión, semanales y otros de cada instancia, y cuándo se reinician, leídos de `server.getConfig` de T3 Code con el mismo token `orchestration:read`.
 - **La lista de tareas** del plan del agente, con una animación de marca de verificación cuando los pasos se completan.
 - **Aprobaciones y preguntas respondidas en su lugar**, una diapositiva a la vez.
 - **Una tarjeta por agente** cuando varios están funcionando, agrupados por máquina y proyecto.
@@ -150,6 +151,7 @@ Los perfiles remotos en `UserDefaults` contienen solo etiquetas, URLs de endpoin
 | Observar ramas para merges | el temporizador de 15s de merge |
 | Preguntar a GitHub sobre pull requests | el forge de `MergeWatcher`: `.gh` o `.disabled` |
 | Expandir actividad | las filas del feed de actividad; su encabezado cambia el mismo valor |
+| Expandir uso | las filas de la sección de uso; su encabezado cambia el mismo valor |
 | Filas de actividad | `deriveRecentActivity(limit:)` |
 | Filas de tareas | el límite de filas de la lista de tareas y su "+N más" |
 | Pantalla | `NotchGeometry.preferredScreen(named:)` |

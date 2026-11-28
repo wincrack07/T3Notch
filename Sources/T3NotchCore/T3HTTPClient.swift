@@ -191,9 +191,59 @@ public actor T3HTTPClient {
         return result
     }
 
+    /// Usage limits of the local server's provider instances, from `server.getConfig`.
+    /// Legacy servers have no such call, so they report none.
+    public func fetchProviderUsage() async throws -> [ProviderUsage] {
+        let generation = endpointGeneration
+        if usesOrchestrationV2 == nil {
+            _ = try await fetchShell()
+        }
+        guard generation == endpointGeneration else { throw CancellationError() }
+        guard usesOrchestrationV2 == true else { return [] }
+        struct Reply: Decodable {
+            struct Exit: Decodable { let value: ServerConfigUsage }
+            let exit: Exit
+        }
+        let data = try await webSocketRequest(
+            OrchestrationV2RPCFrame(tag: "server.getConfig", payload: [:]),
+            generation: generation
+        )
+        do {
+            return try decoder.decode(Reply.self, from: data).exit.value.providers
+        } catch {
+            throw T3HTTPError.decoding(error)
+        }
+    }
+
     private func dispatchV2(_ command: DispatchCommand, generation: Int) async throws -> DispatchResult {
+        struct Reply: Decodable {
+            struct Exit: Decodable {
+                struct Value: Decodable { let sequence: Int }
+                let value: Value
+            }
+            let exit: Exit
+        }
+        let data = try await webSocketRequest(
+            try OrchestrationV2CommandFrame(command: command),
+            generation: generation
+        )
+        guard let reply = try? decoder.decode(Reply.self, from: data) else {
+            throw T3HTTPError.dispatchRejected
+        }
+        return DispatchResult(sequence: reply.exit.value.sequence)
+    }
+
+    /// Sends one RPC request over a fresh `/ws` socket and returns the raw frame
+    /// of its successful exit. Any failure is `dispatchRejected`, because
+    /// transport errors can carry the one-time ticket in the URL.
+    private func webSocketRequest(_ frame: any Encodable, generation: Int) async throws -> Data {
         struct Ticket: Decodable { let ticket: String }
-        let frame = try OrchestrationV2CommandFrame(command: command)
+        struct Envelope: Decodable {
+            struct Exit: Decodable { let _tag: String }
+            let _tag: String
+            let requestId: JSONValue?
+            let exit: Exit?
+        }
         let endpointURL = endpoint.baseURL
         let request = try await makeRequest(path: "/api/auth/websocket-ticket", method: "POST", body: nil)
         let ticket: Ticket = try await perform(request)
@@ -210,6 +260,8 @@ public actor T3HTTPClient {
         guard let url = components.url else { throw T3HTTPError.invalidURL }
 
         let socket = session.webSocketTask(with: url)
+        // `server.getConfig` runs past the 1 MiB default once providers list their models.
+        socket.maximumMessageSize = 16 * 1024 * 1024
         socket.resume()
         let timeout = Task {
             do {
@@ -232,24 +284,21 @@ public actor T3HTTPClient {
                 case let .data(bytes): data = bytes
                 @unknown default: continue
                 }
-                let reply = try decoder.decode(JSONValue.self, from: data)
-                switch reply["_tag"]?.stringValue {
+                let reply = try decoder.decode(Envelope.self, from: data)
+                switch reply._tag {
                 case "Ping":
                     try await socket.send(.string(#"{"_tag":"Pong"}"#))
                 case "Exit":
-                    guard reply["requestId"]?.numberValue == 1 || reply["requestId"]?.stringValue == "1" else {
+                    guard reply.requestId?.numberValue == 1 || reply.requestId?.stringValue == "1" else {
                         continue
                     }
-                    guard reply["exit"]?["_tag"]?.stringValue == "Success",
-                          let sequence = reply["exit"]?["value"]?["sequence"]?.numberValue.flatMap(Int.init(exactly:))
-                    else { throw T3HTTPError.dispatchRejected }
-                    return DispatchResult(sequence: sequence)
+                    guard reply.exit?._tag == "Success" else { throw T3HTTPError.dispatchRejected }
+                    return data
                 default:
                     continue
                 }
             }
         } catch {
-            // Transport errors can include the one-time ticket in the URL.
             throw T3HTTPError.dispatchRejected
         }
     }

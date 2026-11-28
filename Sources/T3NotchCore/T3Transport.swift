@@ -5,6 +5,7 @@ public protocol T3Transport: AnyObject, Sendable {
     var shell: AsyncStream<ShellSnapshot> { get }
     func threadDetail(_ id: String) -> AsyncStream<ThreadDetailSnapshot>
     func dispatch(_ command: DispatchCommand) async throws
+    func fetchProviderUsage() async throws -> [ProviderUsage]
     func requestImmediatePoll()
     func setFocusedThread(_ id: String?)
     func setExpanded(_ expanded: Bool)
@@ -136,6 +137,10 @@ public final class PollingTransport: T3Transport, @unchecked Sendable {
     public func dispatch(_ command: DispatchCommand) async throws {
         _ = try await client.dispatch(command)
         requestImmediatePoll()
+    }
+
+    public func fetchProviderUsage() async throws -> [ProviderUsage] {
+        try await client.fetchProviderUsage()
     }
 
     public func requestImmediatePoll() {

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import os
 import T3NotchCore
 
 @MainActor
@@ -104,6 +105,12 @@ final class AgentStore {
     private let settings: SettingsStore
     private var mergeWatcher: MergeWatcher
     private var mergeTimer: Timer?
+    /// The local server's provider instances and their usage limits.
+    private(set) var providerUsage: [ProviderUsage] = []
+    private var providerUsageFetchedAt: Date?
+    private var providerUsageInFlight = false
+    private var usageTimer: Timer?
+    private static let usageLog = Logger(subsystem: KeychainStore.service, category: "Usage")
     /// Which forge setting `mergeWatcher` was built for, so it is only rebuilt
     /// when that actually changes — rebuilding resets what it has seen.
     private var watcherUsesForge: Bool
@@ -208,9 +215,13 @@ final class AgentStore {
         return pendingUsageLimitNotices(in: threads, store: usageLimitNoticeStore)
     }
 
-    /// The provider's brand name, or its instance id when the brand is unknown or
-    /// another instance in the shell shares it, such as two Codex accounts.
+    /// The name T3 Code gives the instance, such as "Codex Personal". Before that is
+    /// known: the brand, or the instance id when the brand is unknown or another
+    /// instance in the shell shares it.
     func providerLabel(instanceId: String?) -> String {
+        if let name = providerUsage.first(where: { $0.instanceId == instanceId })?.displayName {
+            return name
+        }
         let brand = ProviderBrand.resolve(instanceId: instanceId)
         guard let instanceId else { return brand.label }
         guard brand != .unknown else { return instanceId }
@@ -724,6 +735,7 @@ final class AgentStore {
         )
         connectionState = .connecting
         startMergeWatch()
+        startUsageRefresh()
         await refreshT3ConnectDetectionNow()
         await restoreRemoteMachines()
     }
@@ -891,6 +903,53 @@ final class AgentStore {
     /// Opening or closing the Activity feed in the notch sticks, like the setting it is.
     func setActivityExpanded(_ expanded: Bool) {
         settings.set(\.expandActivity, to: expanded, notifying: false)
+    }
+
+    /// Same for the Usage section. Opening it refreshes numbers older than a few seconds.
+    func setUsageExpanded(_ expanded: Bool) {
+        settings.set(\.expandUsage, to: expanded, notifying: false)
+        if expanded {
+            refreshProviderUsage(ifOlderThan: 15)
+        }
+    }
+
+    /// Providers with limits to show, in T3 Code's order.
+    var visibleUsage: [ProviderUsage] {
+        visibleProviderUsage(providerUsage)
+    }
+
+    /// Reads usage once a minute while the Usage section is on screen, and every
+    /// ten minutes otherwise, which keeps provider names fresh for notices.
+    private func startUsageRefresh() {
+        usageTimer?.invalidate()
+        usageTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let onScreen = self.settings.values.expandUsage
+                    && (self.presentation == .expanded || self.presentation == .attention)
+                self.refreshProviderUsage(ifOlderThan: onScreen ? 50 : 600)
+            }
+        }
+        refreshProviderUsage(ifOlderThan: 0)
+    }
+
+    private func refreshProviderUsage(ifOlderThan age: TimeInterval) {
+        guard !isDemoRunning, !providerUsageInFlight, let environmentID = localEnvironmentID else { return }
+        if let fetchedAt = providerUsageFetchedAt, Date.now.timeIntervalSince(fetchedAt) < age { return }
+        providerUsageInFlight = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.providerUsageInFlight = false }
+            do {
+                let usage = try await self.coordinator.providerUsage(for: environmentID)
+                self.providerUsage = usage
+                self.providerUsageFetchedAt = .now
+                Self.usageLog.debug("Read usage for \(usage.count, privacy: .public) providers")
+            } catch {
+                // A failed read keeps the last numbers rather than blanking the section.
+                Self.usageLog.error("Could not read usage: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     /// Re-reads settings after the control panel changes one.

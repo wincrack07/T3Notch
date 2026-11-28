@@ -96,6 +96,11 @@ struct SettingsView: View {
                         isOn: settings.binding(\.expandActivity)
                     )
                     SettingsDivider()
+                    SettingsToggle(
+                        "Expand usage",
+                        isOn: settings.binding(\.expandUsage)
+                    )
+                    SettingsDivider()
                     SettingsStepperRow(
                         "Activity rows",
                         detail: "Recent commands and file changes shown at once.",

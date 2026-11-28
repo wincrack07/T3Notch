@@ -235,6 +235,13 @@ public final class MultiEnvironmentCoordinator: @unchecked Sendable {
         try await transport.dispatch(command)
     }
 
+    public func providerUsage(for environmentID: EnvironmentID) async throws -> [ProviderUsage] {
+        guard let transport = state.withLock({ $0.sessions[environmentID]?.transport }) else {
+            return []
+        }
+        return try await transport.fetchProviderUsage()
+    }
+
     public func updateProfile(_ profile: EnvironmentProfile) {
         let session = state.withLock { state -> Session? in
             guard let session = state.sessions[profile.environmentID] else { return nil }

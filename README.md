@@ -35,6 +35,9 @@ needs an answer.
 - **An activity feed** of the last few things the agent did — the commands it ran
   and the files it changed, whatever is still in flight tinted.
 - **The task list** from the agent's plan, with a tick animation as steps land.
+- **Usage per provider**: each instance's session, weekly and other limits and when
+  they reset, read from T3 Code's `server.getConfig` with the same
+  `orchestration:read` token.
 - **Approvals and questions answered in place**, one slide at a time.
 - **One card per agent** when several are running, grouped by machine and project.
 - **Local and remote machines together**, with direct LAN/Tailscale/HTTPS pairing
@@ -234,6 +237,7 @@ there are no decorative preferences.
 | Watch branches for merges | the 15s merge timer |
 | Ask GitHub about pull requests | `MergeWatcher`'s forge: `.gh` or `.disabled` |
 | Expand activity | the Activity feed's rows; its header toggles the same value |
+| Expand usage | the Usage section's rows; its header toggles the same value |
 | Activity rows | `deriveRecentActivity(limit:)` |
 | Task rows | the task list's row cap and its "+N more" |
 | Display | `NotchGeometry.preferredScreen(named:)` |
