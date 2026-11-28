@@ -149,6 +149,7 @@ Los perfiles remotos en `UserDefaults` contienen solo etiquetas, URLs de endpoin
 | Confeti en merges | el `ConfettiOverlay` en el panel expandido |
 | Observar ramas para merges | el temporizador de 15s de merge |
 | Preguntar a GitHub sobre pull requests | el forge de `MergeWatcher`: `.gh` o `.disabled` |
+| Expandir actividad | las filas del feed de actividad; su encabezado cambia el mismo valor |
 | Filas de actividad | `deriveRecentActivity(limit:)` |
 | Filas de tareas | el límite de filas de la lista de tareas y su "+N más" |
 | Pantalla | `NotchGeometry.preferredScreen(named:)` |

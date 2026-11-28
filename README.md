@@ -233,6 +233,7 @@ there are no decorative preferences.
 | Confetti on merges | the `ConfettiOverlay` in the expanded panel |
 | Watch branches for merges | the 15s merge timer |
 | Ask GitHub about pull requests | `MergeWatcher`'s forge: `.gh` or `.disabled` |
+| Expand activity | the Activity feed's rows; its header toggles the same value |
 | Activity rows | `deriveRecentActivity(limit:)` |
 | Task rows | the task list's row cap and its "+N more" |
 | Display | `NotchGeometry.preferredScreen(named:)` |

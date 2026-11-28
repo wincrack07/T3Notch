@@ -29,6 +29,8 @@ final class SettingsStore {
         /// merge. Off means local merges only.
         var askForgeForMerges = true
 
+        /// Show the Activity feed's rows. Off keeps it to its header until clicked.
+        var expandActivity = false
         /// Rows in the Activity feed.
         var activityRows = 5
         /// Rows in the task list before "+N more".
@@ -71,13 +73,17 @@ final class SettingsStore {
         )
     }
 
-    func set<V>(_ keyPath: WritableKeyPath<Values, V>, to newValue: V) {
+    /// `notifying: false` is for values only views read, which observe `values`
+    /// themselves; it skips re-applying everything else.
+    func set<V>(_ keyPath: WritableKeyPath<Values, V>, to newValue: V, notifying: Bool = true) {
         var updated = values
         updated[keyPath: keyPath] = newValue
         guard updated != values else { return }
         values = updated
         save()
-        onChange?()
+        if notifying {
+            onChange?()
+        }
     }
 
     func resetToDefaults() {
@@ -115,6 +121,7 @@ final class SettingsStore {
         values.confetti = bool("confetti", values.confetti)
         values.watchMerges = bool("watchMerges", values.watchMerges)
         values.askForgeForMerges = bool("askForgeForMerges", values.askForgeForMerges)
+        values.expandActivity = bool("expandActivity", values.expandActivity)
         values.activityRows = int("activityRows", values.activityRows, in: Self.rowRange)
         values.taskRows = int("taskRows", values.taskRows, in: Self.rowRange)
         values.displayName = defaults.string(forKey: prefix + "displayName")?.nilIfBlank
@@ -140,6 +147,7 @@ final class SettingsStore {
         defaults.set(values.confetti, forKey: Self.prefix + "confetti")
         defaults.set(values.watchMerges, forKey: Self.prefix + "watchMerges")
         defaults.set(values.askForgeForMerges, forKey: Self.prefix + "askForgeForMerges")
+        defaults.set(values.expandActivity, forKey: Self.prefix + "expandActivity")
         defaults.set(values.activityRows, forKey: Self.prefix + "activityRows")
         defaults.set(values.taskRows, forKey: Self.prefix + "taskRows")
         defaults.set(values.openInDesktopApp, forKey: Self.prefix + "openInDesktopApp")

@@ -888,6 +888,11 @@ final class AgentStore {
     /// SwiftUI tree from having to be handed a second observable object.
     var settingsValues: SettingsStore.Values { settings.values }
 
+    /// Opening or closing the Activity feed in the notch sticks, like the setting it is.
+    func setActivityExpanded(_ expanded: Bool) {
+        settings.set(\.expandActivity, to: expanded, notifying: false)
+    }
+
     /// Re-reads settings after the control panel changes one.
     func applySettings() {
         // Rebuilding the watcher forgets which branches were outstanding, so it

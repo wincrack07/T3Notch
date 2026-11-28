@@ -186,7 +186,14 @@ private struct ExpandedBody: View {
                 MachineRow(store: store)
 
                 if !store.recentActivity.isEmpty {
-                    ActivityFeed(events: store.recentActivity)
+                    ActivityFeed(
+                        events: store.recentActivity,
+                        isExpanded: store.settingsValues.expandActivity
+                    ) { expanded in
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                            store.setActivityExpanded(expanded)
+                        }
+                    }
                 }
 
                 if let plan = store.plan, !plan.steps.isEmpty {
@@ -767,17 +774,33 @@ private struct WalkthroughBanner: View {
 /// Newest sits at the bottom, and whatever is still in flight is tinted.
 private struct ActivityFeed: View {
     let events: [ActivityEvent]
+    let isExpanded: Bool
+    let setExpanded: (Bool) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                SectionLabel("Activity")
-                if events.contains(where: \.isRunning) {
-                    StreamingCaret()
+            Button {
+                setExpanded(!isExpanded)
+            } label: {
+                HStack(spacing: 5) {
+                    SectionLabel("Activity")
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.4))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    if events.contains(where: \.isRunning) {
+                        StreamingCaret()
+                    }
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
             }
-            ForEach(events) { event in
-                ActivityRow(event: event)
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                ForEach(events) { event in
+                    ActivityRow(event: event)
+                }
             }
         }
     }
