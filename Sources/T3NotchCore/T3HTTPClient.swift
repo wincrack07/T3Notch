@@ -180,6 +180,8 @@ public actor T3HTTPClient {
         if usesOrchestrationV2 == true {
             return try await dispatchV2(command, generation: generation)
         }
+        // A legacy server has no route for these, so refuse rather than guess.
+        guard !command.requiresOrchestrationV2 else { throw T3HTTPError.dispatchRejected }
         let request = try await makeRequest(
             path: "/api/orchestration/dispatch", method: "POST", body: encoder.encode(command)
         )

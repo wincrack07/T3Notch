@@ -165,6 +165,10 @@ private struct ExpandedBody: View {
                         )
                 }
 
+                ForEach(store.usageLimitNotices) { notice in
+                    UsageLimitNoticeCard(store: store, notice: notice)
+                }
+
                 if store.activeThreads.count > 1 {
                     ThreadCardDeck(store: store)
                         .transition(
@@ -335,7 +339,7 @@ private struct ThreadCard: View {
         Button {
             if phase == .completed {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-                    store.markReviewed(thread)
+                    store.dismiss(thread)
                 }
             } else {
                 store.selectThread(thread.id)
@@ -530,6 +534,108 @@ private struct MachineRow: View {
     }
 }
 
+/// A provider ran out of usage. Offers the two ways forward and a dismissal, and
+/// stays out of the way once it is handled.
+private struct UsageLimitNoticeCard: View {
+    @Bindable var store: AgentStore
+    let notice: UsageLimitNotice
+
+    private var title: String {
+        let provider = store.providerLabel(instanceId: notice.providerInstanceId)
+        guard let resetDate = notice.resetDate, resetDate > .now else {
+            return "\(provider) is out of usage"
+        }
+        return "\(provider) is out of usage · resets \(Self.resetLabel(resetDate))"
+    }
+
+    private var failed: Bool {
+        store.usageLimitFailedNoticeIds.contains(notice.id)
+    }
+
+    var body: some View {
+        let choices = store.switchChoices(for: notice)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                // A resume or switch that did not go through turns the icon red;
+                // one that did removes the notice.
+                Image(systemName: failed ? "exclamationmark.triangle.fill" : "clock.badge.exclamationmark")
+                    .font(.system(size: 10))
+                    .foregroundStyle(failed ? .red : .orange)
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+            }
+
+            HStack(spacing: 6) {
+                if notice.canResumeAtReset(now: .now) {
+                    Button("Resume at reset") {
+                        Task { await store.resumeAtReset(notice) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(.black)
+                    .background(Capsule().fill(Color.white))
+                }
+
+                if notice.canSwitchProvider, !choices.isEmpty {
+                    Menu {
+                        ForEach(choices) { choice in
+                            Button(choiceLabel(choice)) {
+                                Task { await store.switchProvider(notice, to: choice) }
+                            }
+                        }
+                    } label: {
+                        Text("Switch provider")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .foregroundStyle(.white.opacity(0.85))
+                            .background(Capsule().fill(Color.white.opacity(0.12)))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
+
+                Button("Dismiss") { store.dismissUsageLimitNotice(notice) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.orange.opacity(0.1))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.orange.opacity(0.25), lineWidth: 1)
+        )
+    }
+
+    private static func resetLabel(_ date: Date) -> String {
+        let style: Date.FormatStyle = Calendar.current.isDateInToday(date)
+            ? .dateTime.hour().minute()
+            : .dateTime.weekday(.abbreviated).hour().minute()
+        return date.formatted(style)
+    }
+
+    private func choiceLabel(_ choice: ProviderSwitchChoice) -> String {
+        let provider = store.providerLabel(instanceId: choice.selection.instanceId)
+        return "\(provider) · \(choice.selection.model)"
+    }
+}
+
 /// A finished agent stays pinned until it is reviewed, so this offers the two
 /// ways out: open it in T3 Code, or acknowledge it here.
 private struct ReviewBar: View {
@@ -560,7 +666,7 @@ private struct ReviewBar: View {
                 .foregroundStyle(.black)
                 .background(Capsule().fill(Color.white))
 
-            Button("Dismiss") { store.markReviewed(thread) }
+            Button("Dismiss") { store.dismiss(thread) }
                 .buttonStyle(.plain)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
                 .padding(.horizontal, 9)
