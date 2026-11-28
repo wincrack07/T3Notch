@@ -132,6 +132,7 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
     public var hasPendingApprovals: Bool
     public var hasPendingUserInput: Bool
     public var hasActionableProposedPlan: Bool?
+    public var lastError: String?
 
     public init(
         id: String,
@@ -151,7 +152,8 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
         latestUserMessageAt: String? = nil,
         hasPendingApprovals: Bool = false,
         hasPendingUserInput: Bool = false,
-        hasActionableProposedPlan: Bool? = nil
+        hasActionableProposedPlan: Bool? = nil,
+        lastError: String? = nil
     ) {
         self.id = id
         self.projectId = projectId
@@ -171,6 +173,7 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
         self.hasPendingApprovals = hasPendingApprovals
         self.hasPendingUserInput = hasPendingUserInput
         self.hasActionableProposedPlan = hasActionableProposedPlan
+        self.lastError = lastError
     }
 }
 

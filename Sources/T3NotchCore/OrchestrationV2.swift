@@ -38,6 +38,7 @@ struct OrchestrationV2Shell: Decodable {
         let activityRunStartedAt: String?
         let status: String
         let pendingRuntimeRequest: Request?
+        let lastError: String?
 
         var shell: ThreadShell {
             let phase = OrchestrationV2Shell.phase(activityRunStatus ?? status)
@@ -58,7 +59,8 @@ struct OrchestrationV2Shell: Decodable {
                 latestUserMessageAt: latestUserMessageAt,
                 hasPendingApprovals: pendingRuntimeRequest?.isApproval ?? false,
                 hasPendingUserInput: pendingRuntimeRequest?.isInput ?? false,
-                hasActionableProposedPlan: hasActionableProposedPlan
+                hasActionableProposedPlan: hasActionableProposedPlan,
+                lastError: lastError
             )
         }
     }
