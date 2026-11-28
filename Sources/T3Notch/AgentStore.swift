@@ -97,6 +97,10 @@ final class AgentStore {
     private var previousAttentionKeys: Set<String> = []
     private var attentionSound: NSSound?
     private let reviewStore = ReviewedCompletionStore()
+    private let usageLimitNoticeStore = UsageLimitNoticeStore()
+    private var usageLimitActionsInFlight: Set<String> = []
+    /// Notices whose last resume or switch did not go through, so the card can say so.
+    private(set) var usageLimitFailedNoticeIds: Set<String> = []
     private let settings: SettingsStore
     private var mergeWatcher: MergeWatcher
     private var mergeTimer: Timer?
@@ -181,6 +185,112 @@ final class AgentStore {
         let turn = thread.latestTurn
         let marker = turn?.turnId ?? turn?.completedAt ?? "idle"
         return "\(thread.id):\(marker)"
+    }
+
+    /// Dismisses a finished or failed agent: it leaves the notch at once, and is
+    /// settled in T3 Code so it stays handled there. A dispatch that fails keeps
+    /// the local dismissal, and legacy servers only ever get that.
+    func dismiss(_ thread: ThreadShell) {
+        markReviewed(thread)
+        guard !isDemoRunning, let scoped = scopedThreads[thread.id] else { return }
+        let command = DispatchCommand.threadSettle(
+            commandId: UUID().uuidString,
+            threadId: scoped.threadID,
+            expectedLatestRunId: thread.latestRunId
+        )
+        Task { try? await coordinator.dispatch(command, to: scoped.environmentID) }
+    }
+
+    /// Usage-limit notices the user has not handled. Read from every thread in the
+    /// shell, not `activeThreads`, so a hidden subagent's failure still counts.
+    var usageLimitNotices: [UsageLimitNotice] {
+        _ = reviewRevision
+        return pendingUsageLimitNotices(in: threads, store: usageLimitNoticeStore)
+    }
+
+    /// Provider instances and models the other threads use, as switch targets.
+    func switchChoices(for notice: UsageLimitNotice) -> [ProviderSwitchChoice] {
+        providerSwitchChoices(in: threads, excluding: notice.providerInstanceId)
+    }
+
+    /// Arms each stopped run in the notice to resume at its reset. The notice is
+    /// done once every thread is armed, and its threads leave the notch here.
+    func resumeAtReset(_ notice: UsageLimitNotice) async {
+        let now = Date.now
+        let actionable = notice.actionableThreads
+        let commands = actionable.compactMap { thread -> (ScopedThreadID, DispatchCommand)? in
+            guard let scoped = scopedThreads[thread.id],
+                  let command = resumeAtResetCommand(
+                      for: thread,
+                      threadId: scoped.threadID,
+                      commandId: UUID().uuidString,
+                      now: now
+                  )
+            else { return nil }
+            return (scoped, command)
+        }
+        guard commands.count == actionable.count else {
+            usageLimitFailedNoticeIds.insert(notice.id)
+            return
+        }
+        guard await sendUsageLimitCommands(commands, for: notice) else { return }
+        usageLimitNoticeStore.markHandled(notice.id)
+        for thread in actionable {
+            markReviewed(thread)
+        }
+    }
+
+    /// Starts a new run on each stopped thread in the notice, on another provider's model.
+    func switchProvider(_ notice: UsageLimitNotice, to choice: ProviderSwitchChoice) async {
+        let actionable = notice.actionableThreads
+        let commands = actionable.compactMap { thread -> (ScopedThreadID, DispatchCommand)? in
+            guard let scoped = scopedThreads[thread.id],
+                  let command = providerSwitchCommand(
+                      for: thread,
+                      threadId: scoped.threadID,
+                      to: choice.selection,
+                      commandId: UUID().uuidString,
+                      messageId: UUID().uuidString
+                  )
+            else { return nil }
+            return (scoped, command)
+        }
+        guard commands.count == actionable.count else {
+            usageLimitFailedNoticeIds.insert(notice.id)
+            return
+        }
+        guard await sendUsageLimitCommands(commands, for: notice) else { return }
+        usageLimitNoticeStore.markHandled(notice.id)
+        reviewRevision &+= 1
+        recomputePresentation(userInitiated: true)
+    }
+
+    /// Hides a notice for good without touching its threads.
+    func dismissUsageLimitNotice(_ notice: UsageLimitNotice) {
+        usageLimitNoticeStore.markHandled(notice.id)
+        usageLimitFailedNoticeIds.remove(notice.id)
+        reviewRevision &+= 1
+        recomputePresentation(userInitiated: true)
+    }
+
+    private func sendUsageLimitCommands(
+        _ commands: [(ScopedThreadID, DispatchCommand)],
+        for notice: UsageLimitNotice
+    ) async -> Bool {
+        guard !isDemoRunning, usageLimitActionsInFlight.insert(notice.id).inserted else {
+            return false
+        }
+        defer { usageLimitActionsInFlight.remove(notice.id) }
+        usageLimitFailedNoticeIds.remove(notice.id)
+        for (scoped, command) in commands {
+            do {
+                try await coordinator.dispatch(command, to: scoped.environmentID)
+            } catch {
+                usageLimitFailedNoticeIds.insert(notice.id)
+                return false
+            }
+        }
+        return true
     }
 
     /// Marks a finished agent as seen and drops it from the notch.
@@ -1804,6 +1914,16 @@ final class AgentStore {
             && !attentionKeys.isEmpty
         previousAttentionKeys = attentionKeys
 
+        // A usage-limit notice opens the panel once, like an attention event. It
+        // never counts as attention itself, so it cannot pin the panel open.
+        let freshNotices = usageLimitNotices.filter {
+            !usageLimitNoticeStore.isAnnounced($0.id)
+        }
+        for notice in freshNotices {
+            usageLimitNoticeStore.markAnnounced(notice.id)
+        }
+        let announcesNotice = !freshNotices.isEmpty
+
         let activeIds = activeThreads.map(\.id)
         let preferredFocus = preferredFocusedThreadId(
             current: focusedThreadId,
@@ -1811,13 +1931,13 @@ final class AgentStore {
         )
         replaceFocusedThread(with: preferredFocus)
 
-        recomputePresentation(forceAttention: newAttention)
+        recomputePresentation(forceAttention: newAttention || announcesNotice)
 
-        if newAttention {
+        if newAttention || announcesNotice {
             playAttentionSound()
-            if let first = attentionThreads.first {
-                replaceFocusedThread(with: first.id)
-            }
+        }
+        if newAttention, let first = attentionThreads.first {
+            replaceFocusedThread(with: first.id)
         }
     }
 

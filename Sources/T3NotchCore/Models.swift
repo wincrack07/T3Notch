@@ -133,6 +133,17 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
     public var hasPendingUserInput: Bool
     public var hasActionableProposedPlan: Bool?
     public var lastError: String?
+    /// The provider instance that runs the thread (T3 Code's `providerInstanceId`).
+    public var providerInstanceId: String?
+    /// The newest run, which is the one a failure belongs to.
+    public var latestRunId: String?
+    /// `usage_limit`, `provider_error`, and so on. Set on v2 shells only.
+    public var lastErrorClass: String?
+    public var lastErrorCode: String?
+    /// When a usage-limited provider accepts runs again, as T3 Code reports it.
+    public var usageLimitResetAt: String?
+    /// A subagent the provider runs natively. T3 Code treats these as read-only.
+    public var isProviderNativeSubagent: Bool?
 
     public init(
         id: String,
@@ -153,7 +164,13 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
         hasPendingApprovals: Bool = false,
         hasPendingUserInput: Bool = false,
         hasActionableProposedPlan: Bool? = nil,
-        lastError: String? = nil
+        lastError: String? = nil,
+        providerInstanceId: String? = nil,
+        latestRunId: String? = nil,
+        lastErrorClass: String? = nil,
+        lastErrorCode: String? = nil,
+        usageLimitResetAt: String? = nil,
+        isProviderNativeSubagent: Bool? = nil
     ) {
         self.id = id
         self.projectId = projectId
@@ -174,6 +191,12 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
         self.hasPendingUserInput = hasPendingUserInput
         self.hasActionableProposedPlan = hasActionableProposedPlan
         self.lastError = lastError
+        self.providerInstanceId = providerInstanceId
+        self.latestRunId = latestRunId
+        self.lastErrorClass = lastErrorClass
+        self.lastErrorCode = lastErrorCode
+        self.usageLimitResetAt = usageLimitResetAt
+        self.isProviderNativeSubagent = isProviderNativeSubagent
     }
 }
 
@@ -396,6 +419,39 @@ public enum DispatchCommand: Encodable, Sendable {
         turnId: String?,
         createdAt: String
     )
+    /// Settles a thread in T3 Code (`thread.settle`). `expectedLatestRunId` makes
+    /// the server refuse when another run has started since the notch looked.
+    case threadSettle(
+        commandId: String,
+        threadId: String,
+        expectedLatestRunId: String?
+    )
+    /// Arms a usage-limited run to resume at its reset (`thread.metadata.update`
+    /// with `limitRecovery`).
+    case limitRecoveryArm(
+        commandId: String,
+        threadId: String,
+        runId: String,
+        resetAt: String
+    )
+    /// Starts a new run on a usage-limited thread, on the given model selection
+    /// (`message.dispatch` with `manualContinuationOfRunId`).
+    case usageLimitContinuation(
+        commandId: String,
+        messageId: String,
+        threadId: String,
+        runId: String,
+        modelSelection: ModelSelection
+    )
+
+    /// Whether T3 Code only accepts this command over the v2 `/ws` path.
+    /// Legacy servers do not know these commands, so callers must not send them there.
+    public var requiresOrchestrationV2: Bool {
+        switch self {
+        case .approvalRespond, .userInputRespond, .turnInterrupt: false
+        case .threadSettle, .limitRecoveryArm, .usageLimitContinuation: true
+        }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case type
@@ -406,6 +462,16 @@ public enum DispatchCommand: Encodable, Sendable {
         case answers
         case turnId
         case createdAt
+        case expectedLatestRunId
+        case limitRecovery
+        case messageId
+        case text
+        case attachments
+        case createdBy
+        case creationSource
+        case manualContinuationOfRunId
+        case modelSelection
+        case dispatchMode
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -431,8 +497,53 @@ public enum DispatchCommand: Encodable, Sendable {
             try container.encode(threadId, forKey: .threadId)
             try container.encodeIfPresent(turnId, forKey: .turnId)
             try container.encode(createdAt, forKey: .createdAt)
+        case let .threadSettle(commandId, threadId, expectedLatestRunId):
+            try container.encode("thread.settle", forKey: .type)
+            try container.encode(commandId, forKey: .commandId)
+            try container.encode(threadId, forKey: .threadId)
+            try container.encodeIfPresent(expectedLatestRunId, forKey: .expectedLatestRunId)
+        case let .limitRecoveryArm(commandId, threadId, runId, resetAt):
+            try container.encode("thread.metadata.update", forKey: .type)
+            try container.encode(commandId, forKey: .commandId)
+            try container.encode(threadId, forKey: .threadId)
+            try container.encode(
+                LimitRecoveryArm(runId: runId, resetAt: resetAt, autoResume: true),
+                forKey: .limitRecovery
+            )
+        case let .usageLimitContinuation(commandId, messageId, threadId, runId, modelSelection):
+            try container.encode("message.dispatch", forKey: .type)
+            try container.encode(commandId, forKey: .commandId)
+            try container.encode(messageId, forKey: .messageId)
+            try container.encode(threadId, forKey: .threadId)
+            try container.encode("", forKey: .text)
+            try container.encode([JSONValue](), forKey: .attachments)
+            try container.encode("user", forKey: .createdBy)
+            try container.encode("web", forKey: .creationSource)
+            try container.encode(runId, forKey: .manualContinuationOfRunId)
+            try container.encode(
+                ContinuationModelSelection(
+                    instanceId: modelSelection.instanceId,
+                    model: modelSelection.model
+                ),
+                forKey: .modelSelection
+            )
+            try container.encode(["type": "start_immediately"], forKey: .dispatchMode)
         }
     }
+}
+
+/// The wire shape of `thread.metadata.update.limitRecovery`.
+struct LimitRecoveryArm: Encodable, Equatable {
+    let runId: String
+    let resetAt: String
+    let autoResume: Bool
+}
+
+/// Only the fields T3 Code's `ModelSelection` reads from a caller. Options such
+/// as reasoning effort are left for the server to default.
+struct ContinuationModelSelection: Encodable, Equatable {
+    let instanceId: String?
+    let model: String
 }
 
 public struct DispatchResult: Codable, Sendable, Equatable {

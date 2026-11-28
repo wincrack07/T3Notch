@@ -39,6 +39,16 @@ struct OrchestrationV2Shell: Decodable {
         let status: String
         let pendingRuntimeRequest: Request?
         let lastError: String?
+        let lastErrorClass: String?
+        let lastErrorCode: String?
+        let usageLimitResetAt: String?
+        let providerInstanceId: String?
+        let creationSource: String?
+        let lineage: Lineage?
+
+        struct Lineage: Decodable {
+            let relationshipToParent: String?
+        }
 
         var shell: ThreadShell {
             let phase = OrchestrationV2Shell.phase(activityRunStatus ?? status)
@@ -60,7 +70,14 @@ struct OrchestrationV2Shell: Decodable {
                 hasPendingApprovals: pendingRuntimeRequest?.isApproval ?? false,
                 hasPendingUserInput: pendingRuntimeRequest?.isInput ?? false,
                 hasActionableProposedPlan: hasActionableProposedPlan,
-                lastError: lastError
+                lastError: lastError,
+                providerInstanceId: providerInstanceId,
+                latestRunId: latestRunId,
+                lastErrorClass: lastErrorClass,
+                lastErrorCode: lastErrorCode,
+                usageLimitResetAt: usageLimitResetAt,
+                isProviderNativeSubagent: creationSource == "provider"
+                    && lineage?.relationshipToParent == "subagent"
             )
         }
     }
@@ -259,6 +276,38 @@ struct OrchestrationV2CommandFrame: Encodable {
             payload = [
                 "type": .string("run.interrupt"), "commandId": .string(commandId),
                 "threadId": .string(threadId), "runId": .string(runId),
+            ]
+        case let .threadSettle(commandId, threadId, expectedLatestRunId):
+            var fields: [String: JSONValue] = [
+                "type": .string("thread.settle"), "commandId": .string(commandId),
+                "threadId": .string(threadId),
+            ]
+            if let expectedLatestRunId {
+                fields["expectedLatestRunId"] = .string(expectedLatestRunId)
+            }
+            payload = fields
+        case let .limitRecoveryArm(commandId, threadId, runId, resetAt):
+            payload = [
+                "type": .string("thread.metadata.update"), "commandId": .string(commandId),
+                "threadId": .string(threadId),
+                "limitRecovery": .object([
+                    "runId": .string(runId), "resetAt": .string(resetAt),
+                    "autoResume": .bool(true),
+                ]),
+            ]
+        case let .usageLimitContinuation(commandId, messageId, threadId, runId, modelSelection):
+            var selection: [String: JSONValue] = ["model": .string(modelSelection.model)]
+            if let instanceId = modelSelection.instanceId {
+                selection["instanceId"] = .string(instanceId)
+            }
+            payload = [
+                "type": .string("message.dispatch"), "commandId": .string(commandId),
+                "threadId": .string(threadId), "messageId": .string(messageId),
+                "text": .string(""), "attachments": .array([]),
+                "createdBy": .string("user"), "creationSource": .string("web"),
+                "manualContinuationOfRunId": .string(runId),
+                "modelSelection": .object(selection),
+                "dispatchMode": .object(["type": .string("start_immediately")]),
             ]
         }
     }
