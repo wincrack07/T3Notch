@@ -171,8 +171,8 @@ public struct GitHubUpdateFeed: Sendable {
         self.session = session
     }
 
-    /// The one T3Notch ships against.
-    public static let t3notch = GitHubUpdateFeed(owner: "zortos293", repository: "T3Notch")
+    /// This fork's releases. Upstream's would replace the fork's features on update.
+    public static let t3notch = GitHubUpdateFeed(owner: "wincrack07", repository: "T3Notch")
 
     public var releasesPageURL: URL {
         URL(string: "https://github.com/\(owner)/\(repository)/releases")!
