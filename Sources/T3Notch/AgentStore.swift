@@ -137,10 +137,8 @@ final class AgentStore {
 
     var activeThreads: [ThreadShell] {
         _ = reviewRevision
-        let pendingChildren = pendingSubagentRequests(in: threads) { self.parentKey(of: $0) }
         return threads.compactMap { thread -> (ThreadShell, AgentAwarenessPhase)? in
-            guard let phase = notchListingPhase(of: thread, pendingChild: pendingChildren[thread.id])
-            else { return nil }
+            guard let phase = notchListingPhase(of: thread) else { return nil }
             switch phase {
             case .running, .starting, .waitingForApproval, .waitingForInput:
                 return (thread, phase)
@@ -156,15 +154,6 @@ final class AgentStore {
             priority(lhs.1) > priority(rhs.1)
         }
         .map(\.0)
-    }
-
-    /// The id a thread's parent has in `threads`. Lineage keeps the raw thread id,
-    /// so it is scoped to the child's environment the way the thread list was.
-    private func parentKey(of child: ThreadShell) -> String? {
-        guard let parentId = child.lineage?.parentThreadId,
-              let environment = environmentID(for: child)
-        else { return nil }
-        return ScopedThreadID(environmentID: environment, threadID: parentId).storageKey
     }
 
     /// Completed or failed threads the user has not dealt with yet. `settledAt` is
@@ -1486,10 +1475,7 @@ final class AgentStore {
         recomputePresentation(userInitiated: true)
     }
 
-    func selectThread(_ requestedId: String) {
-        // A card waiting on a child opens that child, the thread that takes the answer.
-        let pendingChildren = pendingSubagentRequests(in: threads) { self.parentKey(of: $0) }
-        let id = pendingChildren[requestedId]?.threadId ?? requestedId
+    func selectThread(_ id: String) {
         guard id != focusedThreadId else { return }
         // A pretend agent has no detail stream to swap to, so the demo hands over
         // the card's plan and activity itself.
@@ -1818,8 +1804,9 @@ final class AgentStore {
             }
         }
 
+        // A subagent question its parent agent answers is not the user's to answer.
         let attentionThreads = threads.filter {
-            $0.hasPendingApprovals || $0.hasPendingUserInput
+            ($0.hasPendingApprovals || $0.hasPendingUserInput) && notchListingPhase(of: $0) != nil
         }
         let attentionKeys = Set(
             attentionThreads.map { "\($0.id):\($0.hasPendingApprovals):\($0.hasPendingUserInput)" }

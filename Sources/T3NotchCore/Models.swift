@@ -162,6 +162,10 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
     public var creationSource: String?
     /// Kind of the open runtime request, such as `"command"` or `"user_input"`.
     public var pendingRequestKind: String?
+    /// Whether only the user can answer the open request, rather than a parent agent.
+    public var pendingRequestUserOnly: Bool?
+    /// Status of the run the thread is working on, absent when no run is active.
+    public var activityRunStatus: String?
 
     public init(
         id: String,
@@ -185,7 +189,9 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
         lastError: String? = nil,
         lineage: ThreadLineage? = nil,
         creationSource: String? = nil,
-        pendingRequestKind: String? = nil
+        pendingRequestKind: String? = nil,
+        pendingRequestUserOnly: Bool? = nil,
+        activityRunStatus: String? = nil
     ) {
         self.id = id
         self.projectId = projectId
@@ -209,6 +215,8 @@ public struct ThreadShell: Codable, Sendable, Equatable, Identifiable {
         self.lineage = lineage
         self.creationSource = creationSource
         self.pendingRequestKind = pendingRequestKind
+        self.pendingRequestUserOnly = pendingRequestUserOnly
+        self.activityRunStatus = activityRunStatus
     }
 }
 

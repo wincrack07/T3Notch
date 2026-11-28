@@ -6,6 +6,7 @@ struct ThreadListingTests {
     private let root = "root"
     private let subagentOfRoot = #"{"parentThreadId":"root","rootThreadId":"root","relationshipToParent":"subagent"}"#
     private let question = #"{"id":"question","kind":"user_input","createdAt":"2026-11-21T12:00:00Z"}"#
+    private let userOnlyQuestion = #"{"id":"secret","kind":"user_input","userOnly":true,"createdAt":"2026-11-21T12:00:00Z"}"#
     private let approval = #"{"id":"approval","kind":"command","createdAt":"2026-11-21T12:00:00Z"}"#
     private let signIn = #"{"id":"sign-in","kind":"auth_refresh","createdAt":"2026-11-21T12:00:00Z"}"#
 
@@ -51,34 +52,63 @@ struct ThreadListingTests {
         }
     }
 
-    @Test func subagentWaitingForUserInputIsListed() throws {
+    @Test func subagentQuestionTheParentAgentAnswersStaysOff() throws {
         let child = try decodeThread(
-            "child", status: "waiting", request: question, lineage: subagentOfRoot
+            "child", status: "waiting", activity: "waiting", request: question, lineage: subagentOfRoot
         )
+        #expect(!subagentAwaitsUser(child))
+        #expect(notchListingPhase(of: child) == nil)
+    }
+
+    @Test func subagentWaitingForUserOnlyInputIsListed() throws {
+        let child = try decodeThread(
+            "child", status: "waiting", activity: "waiting", request: userOnlyQuestion, lineage: subagentOfRoot
+        )
+        #expect(child.pendingRequestUserOnly == true)
         #expect(notchListingPhase(of: child) == .waitingForInput)
     }
 
     @Test func subagentWaitingForApprovalIsListed() throws {
         let child = try decodeThread(
-            "child", status: "running", run: true, request: approval, lineage: subagentOfRoot
+            "child", status: "running", run: true, activity: "running", request: approval, lineage: subagentOfRoot
         )
         #expect(notchListingPhase(of: child) == .waitingForApproval)
     }
 
+    @Test func subagentRequestWithoutAnActiveRunStaysOff() throws {
+        let child = try decodeThread(
+            "child", status: "running", run: true, request: approval, lineage: subagentOfRoot
+        )
+        #expect(notchListingPhase(of: child) == nil)
+    }
+
+    @Test func archivedSubagentStaysOff() throws {
+        var child = try decodeThread(
+            "child", status: "running", run: true, activity: "running", request: approval, lineage: subagentOfRoot
+        )
+        child.archivedAt = "2026-11-21T12:01:00Z"
+        #expect(notchListingPhase(of: child) == nil)
+    }
+
     @Test func subagentSignInIsNotAnAnswerSoItStaysOff() throws {
         let child = try decodeThread(
-            "child", status: "waiting", request: signIn, lineage: subagentOfRoot
+            "child", status: "waiting", activity: "waiting", request: signIn, lineage: subagentOfRoot
         )
         #expect(notchListingPhase(of: child) == nil)
     }
 
     @Test func providerNativeSubagentIsNeverListed() throws {
         let child = try decodeThread(
-            "child", status: "waiting", request: question,
+            "child", status: "waiting", activity: "waiting", request: approval,
             lineage: subagentOfRoot, creationSource: #""provider""#
         )
         #expect(child.isProviderNativeSubagent)
         #expect(notchListingPhase(of: child) == nil)
+    }
+
+    @Test func parentKeepsItsOwnPhaseWhileAChildWaits() throws {
+        let parent = try decodeThread(root, status: "running", run: true, activity: "running")
+        #expect(notchListingPhase(of: parent) == .running)
     }
 
     @Test func sideChatsAndWorkflowStepsAreNotListed() throws {
@@ -94,88 +124,6 @@ struct ThreadListingTests {
         #expect(notchListingPhase(of: step) == nil)
     }
 
-    @Test func childRequestSurfacesOnItsTopLevelThread() throws {
-        let parent = try decodeThread(root)
-        let child = try decodeThread(
-            "child", status: "waiting", request: question, lineage: subagentOfRoot
-        )
-        let threads = [parent, child]
-        let pending = pendingSubagentRequests(in: threads) { $0.lineage?.parentThreadId }
-        let request = try #require(pending[root])
-        #expect(request.threadId == "child")
-        #expect(request.phase == .waitingForInput)
-        #expect(notchListingPhase(of: parent, pendingChild: request) == .waitingForInput)
-        #expect(notchListingPhase(of: child) == .waitingForInput)
-    }
-
-    @Test func childRequestSurfacesThroughNestedSubagentsToTheTopLevelThread() throws {
-        let parent = try decodeThread(root)
-        let middle = try decodeThread(
-            "middle", lineage: #"{"parentThreadId":"root","rootThreadId":"root","relationshipToParent":"subagent"}"#
-        )
-        let leaf = try decodeThread(
-            "leaf", status: "running", run: true, request: approval,
-            lineage: #"{"parentThreadId":"middle","rootThreadId":"root","relationshipToParent":"subagent"}"#
-        )
-        let pending = pendingSubagentRequests(in: [parent, middle, leaf]) { $0.lineage?.parentThreadId }
-        #expect(pending.keys.sorted() == [root])
-        #expect(pending[root]?.threadId == "leaf")
-        #expect(pending[root]?.phase == .waitingForApproval)
-        #expect(notchListingPhase(of: middle) == nil)
-    }
-
-    @Test func childWhoseParentIsUnknownStillListsItself() throws {
-        let orphan = try decodeThread(
-            "orphan", status: "waiting", request: question,
-            lineage: #"{"parentThreadId":"gone","rootThreadId":"gone","relationshipToParent":"subagent"}"#
-        )
-        let pending = pendingSubagentRequests(in: [orphan]) { $0.lineage?.parentThreadId }
-        #expect(pending.isEmpty)
-        #expect(notchListingPhase(of: orphan) == .waitingForInput)
-    }
-
-    @Test func providerNativeRequestDoesNotSurfaceOnTheParent() throws {
-        let parent = try decodeThread(root)
-        let child = try decodeThread(
-            "child", status: "waiting", request: question,
-            lineage: subagentOfRoot, creationSource: #""provider""#
-        )
-        let pending = pendingSubagentRequests(in: [parent, child]) { $0.lineage?.parentThreadId }
-        #expect(pending.isEmpty)
-    }
-
-    @Test func aThreadsOwnRequestWinsOverAChildsRequest() throws {
-        let parent = try decodeThread(root, status: "waiting", request: approval)
-        let child = try decodeThread(
-            "child", status: "waiting", request: question, lineage: subagentOfRoot
-        )
-        let pending = pendingSubagentRequests(in: [parent, child]) { $0.lineage?.parentThreadId }
-        #expect(notchListingPhase(of: parent, pendingChild: pending[root]) == .waitingForApproval)
-    }
-
-    @Test func finishedParentIsListedWhileAChildWaits() throws {
-        let parent = try decodeThread(root, status: "completed", run: true)
-        let child = try decodeThread(
-            "child", status: "waiting", request: approval, lineage: subagentOfRoot
-        )
-        let pending = pendingSubagentRequests(in: [parent, child]) { $0.lineage?.parentThreadId }
-        #expect(notchListingPhase(of: parent, pendingChild: pending[root]) == .waitingForApproval)
-    }
-
-    @Test func newestChildRequestWinsOnATopLevelThread() throws {
-        let parent = try decodeThread(root)
-        let older = try decodeThread(
-            "older", status: "waiting", request: question, lineage: subagentOfRoot,
-            updatedAt: "2026-11-21T12:00:00Z"
-        )
-        let newer = try decodeThread(
-            "newer", status: "running", run: true, request: approval, lineage: subagentOfRoot,
-            updatedAt: "2026-11-21T12:05:00Z"
-        )
-        let pending = pendingSubagentRequests(in: [parent, older, newer]) { $0.lineage?.parentThreadId }
-        #expect(pending[root]?.threadId == "newer")
-    }
-
     @Test func listedLineageRule() {
         #expect(isListedThreadLineage(nil))
         #expect(isListedThreadLineage(ThreadLineage(rootThreadId: "a", relationshipToParent: "fork")))
@@ -188,12 +136,14 @@ struct ThreadListingTests {
         _ id: String,
         status: String = "idle",
         run: Bool = false,
+        activity: String? = nil,
         request: String = "null",
         lineage: String = "null",
         creationSource: String = "null",
         updatedAt: String = "2026-11-21T12:00:00Z"
     ) throws -> ThreadShell {
-        let runField = run ? #""latestRunId":"run","# : ""
+        let runField = (run ? #""latestRunId":"run","# : "")
+            + (activity.map { #""activityRunStatus":"\#($0)","# } ?? "")
         let data = Data("""
         {"snapshotSequence":1,"projects":[],"threads":[{
           "id":"\(id)","projectId":"project","title":"Test","modelSelection":{"model":"test"},

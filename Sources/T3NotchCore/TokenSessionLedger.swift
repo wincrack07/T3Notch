@@ -46,11 +46,15 @@ public enum TokenSessionLedger {
             do {
                 try await revoke(previous)
             } catch {
-                logger.error(
-                    "Could not revoke the replaced session: \(error.localizedDescription, privacy: .public)"
-                )
+                logRevokeFailure(error)
             }
         }
         return current
+    }
+
+    static func logRevokeFailure(_ error: Swift.Error) {
+        logger.error(
+            "Could not revoke the replaced session: \(error.localizedDescription, privacy: .public)"
+        )
     }
 }

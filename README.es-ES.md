@@ -80,7 +80,7 @@ open dist/T3Notch.app
 
 `xcode-select` puede apuntar a las Herramientas de Command Line, que no pueden construir un bundle de aplicación SwiftUI: fija `DEVELOPER_DIR` como se indica arriba.
 
-Para un token, T3Notch lo intenta en el Keychain, luego `t3 auth session issue --token-only`, luego `npx -y t3@latest auth session issue --token-only`. Si los tres fallan, puedes pegar un token de portador en el panel. Los tokens viven en el Keychain bajo `gg.t3tools.t3notch`, y un token guardado se descarta si la versión que lo escribió no es la versión que lo lee: de lo contrario, cada actualización abriría el prompt de contraseña del Keychain, lo que cuesta más que generar un token nuevo.
+Para un token, T3Notch lo intenta en el Keychain, luego `t3 auth session issue --token-only`, luego `npx -y t3@latest auth session issue --token-only`. Si los tres fallan, puedes pegar un token de portador en el panel. Los tokens viven en el Keychain bajo `gg.t3tools.t3notch`, y un token guardado se descarta si la versión que lo escribió no es la versión que lo lee: de lo contrario, cada actualización abriría el prompt de contraseña del Keychain, lo que cuesta más que generar un token nuevo. Cuando T3Notch genera un token de reemplazo, también revoca la sesión a la que pertenecía el token anterior.
 
 Ese comportamiento de cambio de firma se aplica solo al token local auto-renovable. Las credenciales remotas usan un vault de Keychain separado y versionado y sobreviven a actualizaciones de la app. T3Notch te pide que desbloquees ese vault si macOS requiere acceso de nuevo; nunca elimina una sesión remota solo porque la app cambió de firma.
 

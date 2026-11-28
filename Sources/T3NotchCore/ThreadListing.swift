@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Which threads get a card
 
 extension ThreadShell {
-    /// A thread a parent agent delegated to. Its card belongs under the parent.
+    /// A thread a parent agent delegated to.
     public var isSubagent: Bool { lineage?.relationshipToParent == "subagent" }
 
     /// A subagent the provider runs itself. Its questions are asked on its parent.
@@ -12,106 +12,41 @@ extension ThreadShell {
     }
 }
 
-/// A child's question or approval that its top-level thread shows while the child waits.
-public struct SubagentRequest: Sendable, Equatable {
-    /// The child holding the request. Answers go to this thread, not the one shown.
-    public var threadId: String
-    public var phase: AgentAwarenessPhase
-    public var updatedAt: String
-
-    public init(threadId: String, phase: AgentAwarenessPhase, updatedAt: String) {
-        self.threadId = threadId
-        self.phase = phase
-        self.updatedAt = updatedAt
-    }
-}
-
-/// Port of `isListedThreadLineage` from T3 Code's agent awareness. Side chats and
-/// workflow steps never get a card. Subagents are listed under their parent instead.
+/// Port of `isListedThreadLineage` from T3 Code. Subagents, side chats and workflow
+/// steps live inside another thread's view, never in thread lists.
 public func isListedThreadLineage(_ lineage: ThreadLineage?) -> Bool {
     lineage?.relationshipToParent != "subagent"
         && lineage?.sideChat != true
         && lineage?.workflowStep != true
 }
 
-/// The waiting phase a subagent shows on its own. Only a question or approval the
-/// child itself can receive counts. Sign-in is not an answer, and a provider-native
-/// child asks on its parent. Every other child state returns nil, which keeps idle,
-/// running, completed and failed subagents off the notch.
-public func subagentAnswerPhase(_ thread: ThreadShell) -> AgentAwarenessPhase? {
+/// Port of `subagentAwaitsUser` from T3 Code's agent awareness: a subagent request
+/// only the user can answer. The parent agent answers its subagents' questions
+/// unless they are user-only, sign-in is not an answer, and a provider-native
+/// subagent asks on its parent instead.
+public func subagentAwaitsUser(_ thread: ThreadShell) -> Bool {
     guard thread.isSubagent,
           !thread.isProviderNativeSubagent,
           thread.archivedAt == nil,
-          thread.pendingRequestKind != "auth_refresh"
-    else { return nil }
-    let phase = resolveThreadAwarenessPhase(thread)
-    return phase == .waitingForApproval || phase == .waitingForInput ? phase : nil
+          thread.activityRunStatus != nil,
+          let kind = thread.pendingRequestKind,
+          kind != "auth_refresh"
+    else { return false }
+    return kind != "user_input" || thread.pendingRequestUserOnly == true
 }
 
-/// The phase that puts a thread's card on the notch, or nil when the thread stays
-/// off it. Port of the listing gate in `projectThreadAwarenessV2`. `pendingChild`
-/// plays the part of `pendingSubagentRequest`. The thread's own question or
-/// approval still wins over a child's.
-public func notchListingPhase(
-    of thread: ThreadShell,
-    pendingChild: SubagentRequest? = nil
-) -> AgentAwarenessPhase? {
+/// The phase that puts a thread's card on the notch, or nil when it stays off,
+/// following T3 Code's `projectThreadAwarenessV2`.
+///
+/// T3 Code shows a subagent's request on its top-level thread. The notch answers
+/// requests on the card's own thread, so here the subagent itself gets the card,
+/// and only while it awaits the user. Idle, running, finished and failed
+/// subagents stay off the notch.
+public func notchListingPhase(of thread: ThreadShell) -> AgentAwarenessPhase? {
     if thread.isSubagent {
-        return subagentAnswerPhase(thread)
+        guard subagentAwaitsUser(thread) else { return nil }
+        return thread.pendingRequestKind == "user_input" ? .waitingForInput : .waitingForApproval
     }
     guard isListedThreadLineage(thread.lineage) else { return nil }
-    let own = resolveThreadAwarenessPhase(thread)
-    if own == .waitingForApproval || own == .waitingForInput {
-        return own
-    }
-    if let pendingChild {
-        return pendingChild.phase
-    }
-    return own
-}
-
-/// The child requests each top-level thread shows, keyed by that thread's id. A
-/// request reaches the top-level ancestor however deep the child sits, as in T3
-/// Code's `currentSubagentRequestFor`. The newest request wins.
-///
-/// `parentKey` returns the id a child's parent has within `threads`, or nil when
-/// that parent is unknown. Lineage stores raw thread ids, so callers that scope
-/// their thread ids map them here.
-public func pendingSubagentRequests(
-    in threads: [ThreadShell],
-    parentKey: (ThreadShell) -> String?
-) -> [String: SubagentRequest] {
-    let byId = Dictionary(
-        threads.map { ($0.id, $0) },
-        uniquingKeysWith: { _, latest in latest }
-    )
-    var pending: [String: SubagentRequest] = [:]
-    for child in threads {
-        guard let phase = subagentAnswerPhase(child),
-              let top = topLevelThread(above: child, byId: byId, parentKey: parentKey)
-        else { continue }
-        let request = SubagentRequest(threadId: child.id, phase: phase, updatedAt: child.updatedAt)
-        if let existing = pending[top.id], existing.updatedAt >= request.updatedAt {
-            continue
-        }
-        pending[top.id] = request
-    }
-    return pending
-}
-
-private func topLevelThread(
-    above child: ThreadShell,
-    byId: [String: ThreadShell],
-    parentKey: (ThreadShell) -> String?
-) -> ThreadShell? {
-    var current = child
-    var visited: Set<String> = [child.id]
-    while current.isSubagent || current.lineage?.sideChat == true {
-        guard let parentId = parentKey(current),
-              visited.insert(parentId).inserted,
-              let parent = byId[parentId]
-        else { return nil }
-        current = parent
-    }
-    return current
+    return resolveThreadAwarenessPhase(thread)
 }

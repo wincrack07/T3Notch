@@ -55,13 +55,19 @@ public enum TokenMinting {
             previous: TokenSessionLedger.recordedSessionId,
             currentSessionId: { try await fetchSessionId(token: token, endpoint: endpoint) },
             revoke: { sessionId in
-                // Revoking is rare, so the login-shell PATH is only computed when needed.
-                let environment = commandEnvironment()
-                _ = try await firstSucceeding(
-                    from: cliCandidates(environment: environment),
-                    arguments: ["auth", "session", "revoke", sessionId],
-                    environment: environment
-                )
+                // The CLI can be slow, or fetched by npx, so connecting does not wait for it.
+                Task.detached(priority: .utility) {
+                    do {
+                        let environment = commandEnvironment()
+                        _ = try await firstSucceeding(
+                            from: cliCandidates(environment: environment),
+                            arguments: ["auth", "session", "revoke", sessionId],
+                            environment: environment
+                        )
+                    } catch {
+                        TokenSessionLedger.logRevokeFailure(error)
+                    }
+                }
             }
         )
         if let recorded {

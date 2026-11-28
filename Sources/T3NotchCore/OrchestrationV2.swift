@@ -65,7 +65,9 @@ struct OrchestrationV2Shell: Decodable {
                 lastError: lastError,
                 lineage: lineage,
                 creationSource: creationSource,
-                pendingRequestKind: pendingRuntimeRequest?.kind
+                pendingRequestKind: pendingRuntimeRequest?.kind,
+                pendingRequestUserOnly: pendingRuntimeRequest?.userOnly,
+                activityRunStatus: activityRunStatus
             )
         }
     }
@@ -75,6 +77,7 @@ struct OrchestrationV2Shell: Decodable {
         let kind: String
         let status: String?
         let createdAt: String
+        let userOnly: Bool?
 
         var isInput: Bool { kind == "user_input" || kind == "auth_refresh" }
 
